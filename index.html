@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My Chess</title>
+</head>
+<body style="margin:0;padding:16px;font-family:sans-serif;background:#fafafa;">
+<div style="max-width:420px;margin:0 auto;">
+<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;gap:8px;">
+<div id="turnInd" style="font-size:16px;font-weight:600;">White to move</div>
+<button id="newGameBtn" style="padding:8px 14px;font-size:14px;">New game</button>
+</div>
+<div id="statusMsg" style="min-height:20px;font-size:14px;color:#c0392b;margin-bottom:6px;"></div>
+<div id="board" style="display:grid;grid-template-columns:repeat(8,1fr);width:100%;aspect-ratio:1;border:1px solid #888;border-radius:8px;overflow:hidden;"></div>
+</div>
+<script>
+(function(){
+const board=document.getElementById('board');
+const turnInd=document.getElementById('turnInd');
+const statusMsg=document.getElementById('statusMsg');
+const newGameBtn=document.getElementById('newGameBtn');
+const PIECES={wK:'\u2654',wQ:'\u2655',wR:'\u2656',wB:'\u2657',wN:'\u2658',wP:'\u2659',bK:'\u265A',bQ:'\u265B',bR:'\u265C',bB:'\u265D',bN:'\u265E',bP:'\u265F'};
+let state,sel,turn,enPassant,gameOver;
+function initState(){
+const b=Array.from({length:8},()=>Array(8).fill(null));
+const back=['R','N','B','Q','K','B','N','R'];
+for(let c=0;c<8;c++){b[0][c]='b'+back[c];b[1][c]='bP';b[6][c]='wP';b[7][c]='w'+back[c];}
+return b;
+}
+function newGame(){state=initState();turn='w';sel=null;enPassant=null;gameOver=false;statusMsg.textContent='';render();}
+function cloneState(s){return s.map(r=>r.slice());}
+function inBounds(r,c){return r>=0&&r<8&&c>=0&&c<8;}
+function color(p){return p?p[0]:null;}
+function type(p){return p?p[1]:null;}
+function rawMoves(s,r,c,ep){
+const p=s[r][c];if(!p)return[];
+const col=color(p),t=type(p);const moves=[];
+const dirSlide=(dirs)=>{for(const[dr,dc]of dirs){let nr=r+dr,nc=c+dc;
+while(inBounds(nr,nc)){if(!s[nr][nc]){moves.push([nr,nc]);}
+else{if(color(s[nr][nc])!==col)moves.push([nr,nc]);break;}nr+=dr;nc+=dc;}}};
+if(t==='P'){
+const dir=col==='w'?-1:1;const startRow=col==='w'?6:1;
+if(inBounds(r+dir,c)&&!s[r+dir][c]){moves.push([r+dir,c]);
+if(r===startRow&&!s[r+2*dir][c])moves.push([r+2*dir,c]);}
+for(const dc of[-1,1]){const nr=r+dir,nc=c+dc;
+if(inBounds(nr,nc)){if(s[nr][nc]&&color(s[nr][nc])!==col)moves.push([nr,nc]);
+else if(ep&&ep[0]===nr&&ep[1]===nc)moves.push([nr,nc]);}}
+}else if(t==='N'){
+const d=[[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+for(const[dr,dc]of d){const nr=r+dr,nc=c+dc;if(inBounds(nr,nc)&&color(s[nr][nc])!==col)moves.push([nr,nc]);}
+}else if(t==='B'){dirSlide([[-1,-1],[-1,1],[1,-1],[1,1]]);}
+else if(t==='R'){dirSlide([[-1,0],[1,0],[0,-1],[0,1]]);}
+else if(t==='Q'){dirSlide([[-1,-1],[-1,1],[1,-1],[1,1],[-1,0],[1,0],[0,-1],[0,1]]);}
+else if(t==='K'){
+for(let dr=-1;dr<=1;dr++)for(let dc=-1;dc<=1;dc++){if(dr===0&&dc===0)continue;
+const nr=r+dr,nc=c+dc;if(inBounds(nr,nc)&&color(s[nr][nc])!==col)moves.push([nr,nc]);}
+}
+return moves;
+}
+function findKing(s,col){for(let r=0;r<8;r++)for(let c=0;c<8;c++)if(s[r][c]===col+'K')return[r,c];return null;}
+function isAttacked(s,r,c,by){
+for(let rr=0;rr<8;rr++)for(let cc=0;cc<8;cc++){
+const p=s[rr][cc];if(p&&color(p)===by){
+if(rawMoves(s,rr,cc,null).some(([mr,mc])=>mr===r&&mc===c))return true;}}
+return false;
+}
+function inCheck(s,col){const k=findKing(s,col);if(!k)return false;return isAttacked(s,k[0],k[1],col==='w'?'b':'w');}
+function legalMoves(s,r,c,ep){
+const p=s[r][c];if(!p)return[];
+const col=color(p);
+return rawMoves(s,r,c,ep).filter(([nr,nc])=>{
+const s2=cloneState(s);
+const isEp=type(p)==='P'&&ep&&nr===ep[0]&&nc===ep[1]&&!s[nr][nc];
+s2[nr][nc]=s2[r][c];s2[r][c]=null;
+if(isEp)s2[r][nc]=null;
+return !inCheck(s2,col);
+});
+}
+function allLegalMoves(s,col,ep){
+let n=0;
+for(let r=0;r<8;r++)for(let c=0;c<8;c++){if(s[r][c]&&color(s[r][c])===col)n+=legalMoves(s,r,c,ep).length;}
+return n;
+}
+function squareEl(r,c){return board.querySelector('[data-r="'+r+'"][data-c="'+c+'"]');}
+function render(){
+board.innerHTML='';
+for(let r=0;r<8;r++){for(let c=0;c<8;c++){
+const sq=document.createElement('div');
+sq.dataset.r=r;sq.dataset.c=c;
+sq.style.background=(r+c)%2===0?'#EFEBE3':'#8C7A66';
+sq.style.display='flex';sq.style.alignItems='center';sq.style.justifyContent='center';
+sq.style.position='relative';sq.style.cursor='pointer';sq.style.userSelect='none';
+sq.style.fontSize='min(8vw,34px)';sq.style.lineHeight='1';
+const p=state[r][c];
+if(p){
+sq.textContent=PIECES[p];
+sq.style.color=p[0]==='w'?'#fefefe':'#1a1a1a';
+sq.style.textShadow=p[0]==='w'?'0 0 2px #333':'none';
+}
+sq.addEventListener('click',()=>onSquareClick(r,c));
+board.appendChild(sq);
+}}
+if(sel){
+const moves=legalMoves(state,sel[0],sel[1],enPassant);
+squareEl(sel[0],sel[1]).style.boxShadow='inset 0 0 0 3px #2980b9';
+for(const[mr,mc]of moves){
+const el=squareEl(mr,mc);
+const dot=document.createElement('div');
+dot.style.position='absolute';
+if(state[mr][mc]){dot.style.width='100%';dot.style.height='100%';dot.style.boxShadow='inset 0 0 0 4px rgba(210,60,60,0.7)';}
+else{dot.style.width='28%';dot.style.height='28%';dot.style.borderRadius='50%';dot.style.background='rgba(60,120,60,0.55)';}
+el.appendChild(dot);
+}
+}
+turnInd.textContent=(turn==='w'?'White':'Black')+' to move';
+}
+function onSquareClick(r,c){
+if(gameOver)return;
+const p=state[r][c];
+if(sel){
+const moves=legalMoves(state,sel[0],sel[1],enPassant);
+if(moves.find(([mr,mc])=>mr===r&&mc===c)){
+makeMove(sel[0],sel[1],r,c);sel=null;checkGameState();render();return;
+}
+if(p&&color(p)===turn){sel=[r,c];render();return;}
+sel=null;render();return;
+}
+if(p&&color(p)===turn){sel=[r,c];render();}
+}
+function makeMove(fr,fc,tr,tc){
+const p=state[fr][fc];
+const isEp=type(p)==='P'&&enPassant&&tr===enPassant[0]&&tc===enPassant[1]&&!state[tr][tc];
+state[tr][tc]=p;state[fr][fc]=null;
+if(isEp)state[fr][tc]=null;
+if(type(p)==='P'&&Math.abs(tr-fr)===2){enPassant=[(fr+tr)/2,fc];}else{enPassant=null;}
+if(type(p)==='P'&&(tr===0||tr===7)){state[tr][tc]=color(p)+'Q';}
+turn=turn==='w'?'b':'w';
+}
+function checkGameState(){
+const left=allLegalMoves(state,turn,enPassant);
+const check=inCheck(state,turn);
+const name=turn==='w'?'White':'Black';
+const other=turn==='w'?'Black':'White';
+if(left===0){
+gameOver=true;
+statusMsg.textContent=check?name+' is checkmated. '+other+' wins.':'Stalemate. Draw.';
+}else if(check){statusMsg.textContent=name+' is in check.';}
+else{statusMsg.textContent='';}
+}
+newGameBtn.addEventListener('click',newGame);
+newGame();
+})();
+</script>
+</body>
+</html>
